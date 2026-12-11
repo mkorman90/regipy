@@ -1061,6 +1061,21 @@ fn decode_value(
                 VData::U32(u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]))
             }
         }
+        // Only 4-byte values: other sizes are DEVPROP property data that reuse type 5.
+        Some("REG_DWORD_BIG_ENDIAN") if vk.data_size & 0x7FFF_FFFF == 4 => {
+            if inline {
+                // The 4 data bytes are stored in the data_offset field.
+                VData::U32(u32::from_be_bytes(inline_bytes))
+            } else {
+                let raw = raw_data(data, vk);
+                if raw.len() < 4 {
+                    return Err(ParseError::Parsing(
+                        "Truncated REG_DWORD_BIG_ENDIAN data".to_string(),
+                    ));
+                }
+                VData::U32(u32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]]))
+            }
+        }
         Some("REG_QWORD") => {
             if inline {
                 // Python returns the raw data_offset field here as well.
@@ -1107,7 +1122,7 @@ fn decode_value(
             b.copy_from_slice(&raw[..8]);
             VData::Filetime(u64::from_le_bytes(b))
         }
-        // REG_DWORD_BIG_ENDIAN, REG_LINK, REG_FULL_RESOURCE_DESCRIPTOR and all
+        // REG_LINK, REG_FULL_RESOURCE_DESCRIPTOR, REG_DWORD_BIG_ENDIAN of another size and all
         // unknown types fall through to try_decode_binary, like Python.
         _ => {
             let raw = raw_data(data, vk);
@@ -1703,6 +1718,29 @@ mod tests {
             VData::Str(s) => assert_eq!(s.chars().count(), MAX_LEN),
             other => panic!("expected Str, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn reg_dword_big_endian_inline_is_decoded_big_endian() {
+        // 4 bytes 12 34 56 78 stored in the data_offset field of the VK record.
+        let mut vk = VkHeader {
+            name_size: 0,
+            data_size: 0x8000_0004,
+            data_offset: u32::from_le_bytes([0x12, 0x34, 0x56, 0x78]),
+            data_type: 5,
+            flags: VALUE_COMP_NAME,
+            name: "be".to_string(),
+        };
+        let v = decode_value(&[], &vk, false, true, MAX_LEN)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(v.data, VData::U32(0x1234_5678)));
+        // Any other size is not a DWORD: it keeps the generic decoding.
+        vk.data_size = 0x8000_0002;
+        let v = decode_value(&[], &vk, false, true, MAX_LEN)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(v.data, VData::Str(_)));
     }
 
     #[test]
