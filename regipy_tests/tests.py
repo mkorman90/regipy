@@ -723,6 +723,18 @@ def test_resident_unknown_type_keeps_legacy_buffer_read(sam_hive):
     assert values[0].value.startswith("0000000000100000000000000000000034ec4d905adccf01")
 
 
+def test_reg_dword_big_endian_value_is_decoded(test_data_dir):
+    # windows_values.hive was written by Windows itself (RegLoadAppKey + RegSetValueEx):
+    # a REG_DWORD_BIG_ENDIAN and a REG_DWORD, both 0x12345678. The big endian value
+    # used to be read as a string from a wrong offset ("" here).
+    registry_hive = RegistryHive(os.path.join(test_data_dir, "windows_values.hive"))
+    assert registry_hive.root.get_value("big_endian") == 0x12345678
+    assert registry_hive.root.get_value("dword") == 0x12345678
+    values = {v.name: v for v in registry_hive.root.iter_values(as_json=True)}
+    assert values["big_endian"].value_type == "REG_DWORD_BIG_ENDIAN"
+    assert values["big_endian"].value == 0x12345678
+
+
 def test_big_data_reg_multi_sz_is_reassembled(software_hive):
     # REG_MULTI_SZ values larger than 16344 bytes are stored in big-data (db)
     # segments. Regression test: these used to be parsed from the raw db

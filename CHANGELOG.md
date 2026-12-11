@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **REG_DWORD_BIG_ENDIAN values are decoded** - a 4-byte value was read as a string from the wrong offset (an empty string for a value written by Windows). It is now returned as an integer, like REG_DWORD, in `regipy` and `regipy-rs`. Values of another size, such as DEVPROP property data that reuses type 5, keep their previous output
+
 ## [6.5.2] - 2026-10-17
 
 ### Fixed

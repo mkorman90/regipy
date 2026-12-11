@@ -12,6 +12,7 @@ from construct import (
     EnumIntegerString,
     GreedyRange,
     Int32sl,
+    Int32ub,
     Int32ul,
     Int64ul,
     StreamError,
@@ -639,6 +640,11 @@ class NKRecord:
                 elif data_type == "REG_DWORD":
                     # If the data size is bigger than 0x80000000, data is actually stored in the VK data offset.
                     actual_value = vk.data_offset if vk.data_size >= 0x80000000 else Int32ul.parse(value.value)  # type: ignore[union-attr]
+                elif data_type == "REG_DWORD_BIG_ENDIAN" and vk.data_size & 0x7FFFFFFF == 4:
+                    # Same storage as REG_DWORD (inline in data_offset when resident), but big endian.
+                    # Other sizes are DEVPROP property data that reuse the type number, left as before.
+                    be_data = Int32ul.build(vk.data_offset) if vk.data_size >= 0x80000000 else value.value  # type: ignore[union-attr]
+                    actual_value = Int32ub.parse(be_data)  # type: ignore[union-attr]
                 elif data_type == "REG_QWORD":
                     actual_value = vk.data_offset if vk.data_size >= 0x80000000 else Int64ul.parse(value.value)  # type: ignore[union-attr]
                 elif data_type == "REG_MULTI_SZ":
