@@ -29,6 +29,11 @@ Using as a library:
     for entry in reg.recurse_subkeys(as_json=True):
         print(entry)
 
+    # Keep complete values when exporting. Binary values are hex in JSON
+    # mode and bytes when as_json=False. The default trims long values.
+    for entry in reg.recurse_subkeys(as_json=True, trim_values=False):
+        print(entry)
+
     # Iterate over a key and get all subkeys and their modification time:
     for sk in reg.get_key('Software').get_subkeys():
         print(sk.name, convert_wintime(sk.header.last_modified).isoformat())
