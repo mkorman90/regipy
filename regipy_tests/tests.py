@@ -152,6 +152,30 @@ def test_recurse_ntuser(ntuser_hive):
     }
 
 
+@pytest.mark.parametrize("start", [r"\Control Panel", r"\Control Panel\Appearance\Schemes"])
+def test_recurse_untrimmed_values(ntuser_hive, start):
+    hive = RegistryHive(ntuser_hive)
+    key = hive.get_key(start)
+    name = "@themeui.dll,-850"
+    expected = hive.get_key(r"\Control Panel\Appearance\Schemes").get_value(name)
+    assert len(expected) == 712
+
+    def schemes(**kwargs):
+        return next(entry for entry in hive.recurse_subkeys(key, **kwargs) if entry.subkey_name == "Schemes")
+
+    preview = schemes(as_json=True)
+    assert next(v["value"] for v in preview.values if v["name"] == name) == expected.hex()[:256]
+    assert preview == schemes(as_json=True, trim_values=True)
+
+    full = schemes(as_json=True, trim_values=False)
+    assert next(v["value"] for v in full.values if v["name"] == name) == expected.hex()
+    json.dumps(full.to_dict())
+
+    raw = schemes(trim_values=False)
+    assert next(v.value for v in raw.values if v.name == name) == expected
+    assert schemes(fetch_values=False, trim_values=False).values == []
+
+
 def test_recurse_partial_ntuser(ntuser_software_partial):
     registry_hive = RegistryHive(
         ntuser_software_partial,

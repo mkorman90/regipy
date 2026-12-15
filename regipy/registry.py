@@ -126,7 +126,129 @@ class RIRecord:
         self.header = INDEX_ROOT.parse_stream(stream)  # type: ignore[union-attr]
 
 
-class RegistryHive:
+def _traversal_values(key, as_json, trim_values):
+    if trim_values:
+        values = key.iter_values(as_json=as_json)
+        return [asdict(value) for value in values] if as_json else list(values)
+
+    # For full exports, read binary values as bytes before encoding them for JSON.
+    values = key.iter_values(trim_values=False)
+    if not as_json:
+        return list(values)
+
+    result = []
+    for value in values:
+        item = asdict(value)
+        if isinstance(value.value, bytes):
+            item["value"] = value.value.hex()
+        elif isinstance(value.value, dt.datetime):
+            item["value"] = value.value.isoformat()
+        result.append(item)
+    return result
+
+
+class _SubkeyTraversal:
+    """Walk either backend's NK records using their common iterator API."""
+
+    root: Any
+    partial_hive_path: Optional[str]
+
+    def recurse_subkeys(
+        self,
+        nk_record=None,
+        path_root=None,
+        as_json=False,
+        is_init=True,
+        fetch_values=True,
+        trim_values=True,
+    ):
+        """
+        Recurse over a subkey, and yield all of its subkeys and values
+        :param nk_record: an instance of NKRecord from which to start iterating, if None, will start from Root
+        :param path_root: If we are iterating an incomplete hive, for example a hive tree starting
+                          from ControlSet001 and not SYSTEM, there is no way to know that.
+                          This string will be added as prefix to all paths.
+        :param as_json: Whether to normalize the data as JSON or not
+        :param fetch_values: If False, subkey values will not be returned, but the iteration will be faster
+        :param trim_values: Set to False to keep full values. Binary data is returned as bytes or hex for JSON.
+        """
+        # If None, will start iterating from Root NK entry
+        if not nk_record:
+            nk_record = self.root
+
+        # Iterate over subkeys
+        if nk_record.header.subkey_count:
+            for subkey in nk_record.iter_subkeys():
+                if path_root:
+                    subkey_path = rf"{path_root}\{subkey.name}" if path_root else rf"\{subkey.name}"
+                else:
+                    subkey_path = f"\\{subkey.name}"
+
+                # Leaf Index records do not contain subkeys
+                if isinstance(subkey, LIRecord):
+                    continue
+
+                if subkey.subkey_count:
+                    yield from self.recurse_subkeys(
+                        nk_record=subkey,
+                        path_root=subkey_path,
+                        as_json=as_json,
+                        is_init=False,
+                        fetch_values=fetch_values,
+                        trim_values=trim_values,
+                    )
+
+                values = []
+                if fetch_values and subkey.values_count:
+                    try:
+                        values = _traversal_values(subkey, as_json, trim_values)
+                    except RegistryParsingException as ex:
+                        logger.exception(
+                            f"Failed to parse hive value at path: {trim_registry_data_for_error_msg(path_root or '')}: {ex}"
+                        )
+
+                ts = convert_wintime(subkey.header.last_modified, as_json=False)
+                assert isinstance(ts, dt.datetime), "convert_wintime with as_json=False should return datetime"
+                # When as_json=True, convert timestamp to ISO format string
+                if as_json:
+                    ts = ts.isoformat()
+                yield Subkey(
+                    subkey_name=subkey.name,
+                    path=subkey_path,
+                    timestamp=ts,
+                    values=values,
+                    values_count=subkey.values_count,
+                    actual_path=(f"{self.partial_hive_path}{subkey_path}" if self.partial_hive_path else None),
+                )
+
+        if is_init:
+            # Get the values of the subkey
+            values = []
+            # The original traversal always fetched the starting key's preview.
+            if nk_record.values_count and (fetch_values or trim_values):
+                try:
+                    values = _traversal_values(nk_record, as_json, trim_values)
+                except RegistryParsingException as ex:
+                    logger.exception(f"Failed to parse hive value at path: {trim_registry_data_for_error_msg(path_root)}: {ex}")
+                    values = []
+
+            ts = convert_wintime(nk_record.header.last_modified, as_json=False)
+            assert isinstance(ts, dt.datetime), "convert_wintime with as_json=False should return datetime"
+            # When as_json=True, convert timestamp to ISO format string
+            if as_json:
+                ts = ts.isoformat()
+            subkey_path = path_root or "\\"
+            yield Subkey(
+                subkey_name=nk_record.name,
+                path=subkey_path,
+                timestamp=ts,
+                values=values,
+                values_count=len(values),
+                actual_path=(f"{self.partial_hive_path}\\{subkey_path}" if self.partial_hive_path else None),
+            )
+
+
+class RegistryHive(_SubkeyTraversal):
     CONTROL_SETS = [r"\ControlSet001", r"\ControlSet002"]
 
     def __init__(self, hive_path, hive_type=None, partial_hive_path=None):
@@ -170,102 +292,6 @@ class RegistryHive:
 
         if partial_hive_path:
             self.partial_hive_path = partial_hive_path
-
-    def recurse_subkeys(
-        self,
-        nk_record=None,
-        path_root=None,
-        as_json=False,
-        is_init=True,
-        fetch_values=True,
-    ):
-        """
-        Recurse over a subkey, and yield all of its subkeys and values
-        :param nk_record: an instance of NKRecord from which to start iterating, if None, will start from Root
-        :param path_root: If we are iterating an incomplete hive, for example a hive tree starting
-                          from ControlSet001 and not SYSTEM, there is no way to know that.
-                          This string will be added as prefix to all paths.
-        :param as_json: Whether to normalize the data as JSON or not
-        :param fetch_values: If False, subkey values will not be returned, but the iteration will be faster
-        """
-        # If None, will start iterating from Root NK entry
-        if not nk_record:
-            nk_record = self.root
-
-        # Iterate over subkeys
-        if nk_record.header.subkey_count:
-            for subkey in nk_record.iter_subkeys():
-                if path_root:
-                    subkey_path = rf"{path_root}\{subkey.name}" if path_root else rf"\{subkey.name}"
-                else:
-                    subkey_path = f"\\{subkey.name}"
-
-                # Leaf Index records do not contain subkeys
-                if isinstance(subkey, LIRecord):
-                    continue
-
-                if subkey.subkey_count:
-                    yield from self.recurse_subkeys(
-                        nk_record=subkey,
-                        path_root=subkey_path,
-                        as_json=as_json,
-                        is_init=False,
-                        fetch_values=fetch_values,
-                    )
-
-                values = []
-                if fetch_values and subkey.values_count:
-                    try:
-                        if as_json:
-                            values = [asdict(x) for x in subkey.iter_values(as_json=as_json)]
-                        else:
-                            values = list(subkey.iter_values(as_json=as_json))
-                    except RegistryParsingException as ex:
-                        logger.exception(
-                            f"Failed to parse hive value at path: {trim_registry_data_for_error_msg(path_root or '')}: {ex}"
-                        )
-
-                ts = convert_wintime(subkey.header.last_modified, as_json=False)
-                assert isinstance(ts, dt.datetime), "convert_wintime with as_json=False should return datetime"
-                # When as_json=True, convert timestamp to ISO format string
-                if as_json:
-                    ts = ts.isoformat()
-                yield Subkey(
-                    subkey_name=subkey.name,
-                    path=subkey_path,
-                    timestamp=ts,
-                    values=values,
-                    values_count=subkey.values_count,
-                    actual_path=(f"{self.partial_hive_path}{subkey_path}" if self.partial_hive_path else None),
-                )
-
-        if is_init:
-            # Get the values of the subkey
-            values = []
-            if nk_record.values_count:
-                try:
-                    if as_json:
-                        values = [asdict(x) for x in nk_record.iter_values(as_json=as_json)]
-                    else:
-                        values = list(nk_record.iter_values(as_json=as_json))
-                except RegistryParsingException as ex:
-                    logger.exception(f"Failed to parse hive value at path: {trim_registry_data_for_error_msg(path_root)}: {ex}")
-                    values = []
-
-            ts = convert_wintime(nk_record.header.last_modified, as_json=False)
-            assert isinstance(ts, dt.datetime), "convert_wintime with as_json=False should return datetime"
-            # When as_json=True, convert timestamp to ISO format string
-            if as_json:
-                ts = ts.isoformat()
-            subkey_path = path_root or "\\"
-            yield Subkey(
-                subkey_name=nk_record.name,
-                path=subkey_path,
-                timestamp=ts,
-                values=values,
-                values_count=len(values),
-                actual_path=(f"{self.partial_hive_path}\\{subkey_path}" if self.partial_hive_path else None),
-            )
 
     def get_hbin_at_offset(self, offset=0):
         """

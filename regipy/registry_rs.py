@@ -38,7 +38,7 @@ from regipy.exceptions import (
     UnidentifiedHiveException,
 )
 from regipy.hive_types import SUPPORTED_HIVE_TYPES
-from regipy.registry import Subkey, Value
+from regipy.registry import Subkey, Value, _SubkeyTraversal
 from regipy.structs import DEFAULT_VALUE
 from regipy.utils import MAX_LEN, convert_wintime, identify_hive_type
 
@@ -160,7 +160,7 @@ class NKRecord:
         return repr(self._nk)
 
 
-class RegistryHive:
+class RegistryHive(_SubkeyTraversal):
     CONTROL_SETS = [r"\ControlSet001", r"\ControlSet002"]
 
     def __init__(self, hive_path, hive_type=None, partial_hive_path=None):
@@ -206,6 +206,7 @@ class RegistryHive:
         as_json=False,
         is_init=True,
         fetch_values=True,
+        trim_values=True,
     ):
         """
         Recurse over a subkey, and yield all of its subkeys and values
@@ -215,7 +216,13 @@ class RegistryHive:
                           This string will be added as prefix to all paths.
         :param as_json: Whether to normalize the data as JSON or not
         :param fetch_values: If False, subkey values will not be returned, but the iteration will be faster
+        :param trim_values: Set to False to keep full values. Binary data is returned as bytes or hex for JSON.
         """
+        if not trim_values:
+            # The native walker always trims. Use the native per-key iterators for full exports.
+            yield from super().recurse_subkeys(nk_record, path_root, as_json, is_init, fetch_values, trim_values=False)
+            return
+
         start = nk_record._nk if nk_record is not None else None
         iterator = self._hive.recurse(
             start=start,
