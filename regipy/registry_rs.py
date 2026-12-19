@@ -24,6 +24,7 @@ between backends.
 """
 
 import logging
+from typing import Optional
 
 try:
     import regipy_rs  # type: ignore[import-not-found]
@@ -213,6 +214,7 @@ class RegistryHive(_SubkeyTraversal):
         is_init=True,
         fetch_values=True,
         trim_values=True,
+        _visited: Optional[set] = None,
     ):
         """
         Recurse over a subkey, and yield all of its subkeys and values
@@ -223,10 +225,13 @@ class RegistryHive(_SubkeyTraversal):
         :param as_json: Whether to normalize the data as JSON or not
         :param fetch_values: If False, subkey values will not be returned, but the iteration will be faster
         :param trim_values: Set to False to keep full values. Binary data is returned as bytes or hex for JSON.
+        :param _visited: Internal only, forwarded to the shared traversal (gh #361 cycle guard).
         """
         if not trim_values:
             # The native walker always trims. Use the native per-key iterators for full exports.
-            yield from super().recurse_subkeys(nk_record, path_root, as_json, is_init, fetch_values, trim_values=False)
+            yield from super().recurse_subkeys(
+                nk_record, path_root, as_json, is_init, fetch_values, trim_values=False, _visited=_visited
+            )
             return
 
         start = nk_record._nk if nk_record is not None else None
