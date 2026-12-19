@@ -108,6 +108,20 @@ def _collect_recursed(hive, **kwargs):
     return entries, error
 
 
+@pytest.mark.parametrize("as_json", [True, False])
+def test_untrimmed_traversal_parity(ntuser_hive, as_json):
+    py_hive = PyRegistryHive(ntuser_hive)
+    rs_hive = RsRegistryHive(ntuser_hive)
+    path = r"\Control Panel"
+    opts = {"as_json": as_json, "trim_values": False}
+    expected = list(py_hive.recurse_subkeys(py_hive.get_key(path), **opts))
+    assert list(rs_hive.recurse_subkeys(rs_hive.get_key(path), **opts)) == expected
+
+    for hive in (py_hive, rs_hive):
+        key = hive.get_key(r"\Control Panel\Appearance\Schemes")
+        assert all(not entry.values for entry in hive.recurse_subkeys(key, fetch_values=False, **opts))
+
+
 @pytest.mark.parametrize("hive_name", HIVES)
 @pytest.mark.parametrize("as_json", [True, False], ids=["as_json", "raw"])
 def test_full_traversal_parity(hive_paths, hive_name, as_json):
