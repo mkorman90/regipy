@@ -178,6 +178,7 @@ class RegistryHive:
         as_json=False,
         is_init=True,
         fetch_values=True,
+        _visited: Optional[set] = None,
     ):
         """
         Recurse over a subkey, and yield all of its subkeys and values
@@ -187,10 +188,27 @@ class RegistryHive:
                           This string will be added as prefix to all paths.
         :param as_json: Whether to normalize the data as JSON or not
         :param fetch_values: If False, subkey values will not be returned, but the iteration will be faster
+        :param _visited: Internal only: cell offsets already visited on this walk, used to
+                         stop subkey-list cycles in crafted/corrupt hives (gh #361).
         """
         # If None, will start iterating from Root NK entry
         if not nk_record:
             nk_record = self.root
+
+        # A valid hive is a tree, so a repeated NK cell offset can only come from
+        # a subkey list pointing back at an ancestor (or itself). Without this
+        # guard such a hive recurses until RecursionError (gh #361). Returning
+        # here still lets the caller yield the cyclic subkey once, so the
+        # anomaly stays visible in the output.
+        if _visited is None:
+            _visited = set()
+        if nk_record.cell_offset in _visited:
+            display_path = path_root or "\\"
+            logger.warning(
+                f"cycle detected in subkey traversal at {display_path} (cell offset {nk_record.cell_offset}); skipping"
+            )
+            return
+        _visited.add(nk_record.cell_offset)
 
         # Iterate over subkeys
         if nk_record.header.subkey_count:
@@ -211,6 +229,7 @@ class RegistryHive:
                         as_json=as_json,
                         is_init=False,
                         fetch_values=fetch_values,
+                        _visited=_visited,
                     )
 
                 values = []
@@ -385,6 +404,9 @@ class NKRecord:
 
     def __init__(self, cell, stream):
         stream.seek(cell.offset)
+        # Retained as the identity of this NK cell: recurse_subkeys() uses it
+        # to detect subkey lists that point back at an ancestor (gh #361).
+        self.cell_offset = cell.offset
         self.header = CM_KEY_NODE.parse_stream(stream)  # type: ignore[union-attr]
         self._stream = stream
 
