@@ -42,7 +42,7 @@ Also, it is possible to install from source by cloning the repository and execut
 pip install --editable .[full]
 ```
 
-### Rust-accelerated backend (alpha)
+### Rust-accelerated backend
 
 An optional Rust implementation of the core REGF parser is available as an
 opt-in backend, published separately to PyPI as

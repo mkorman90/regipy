@@ -5,15 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [6.6.0] - 2026-12-19
+
+### Added
+
+- **`trim_values=False` for `recurse_subkeys()`** (gh #242) - recursive exports no longer cut binary values off at `MAX_LEN` when the caller opts out: full values are returned as bytes, or as a full hex string with `as_json=True`. The default (`trim_values=True`) is unchanged, and the Rust backend supports the same option through its per-key iterators
+
+### Security
+
+- **`recurse_subkeys()` guards against subkey-list cycles** (gh #361) - a crafted hive whose subkey list points back at an ancestor (or itself) used to recurse until `RecursionError`, crashing `regipy-dump` and most plugins. The walk now tracks visited NK cell offsets and warns-and-skips on a repeat; the cyclic subkey is still yielded once, so the anomaly stays visible. Valid hives are trees, so output on them is byte-identical
 
 ### Fixed
 
 - **REG_DWORD_BIG_ENDIAN values are decoded** - a 4-byte value was read as a string from the wrong offset (an empty string for a value written by Windows). It is now returned as an integer, like REG_DWORD, in `regipy` and `regipy-rs`. Values of another size, such as DEVPROP property data that reuses type 5, keep their previous output
-
-## [6.5.3] - 2026-10-17
-
-### Fixed
 
 - **`apply_transaction_logs` skips stale transaction logs and recomputes the restored hive's header checksum** (gh #195)
   - A log whose first entry predates the hive's secondary sequence number is stale: its pages are older than the hive's current state, and applying it overwrote newer pages with older ones. On the #195 dataset (SYSTEM seq 204/205 plus a stale LOG2 holding a 2013-era sequence chain), the stale log clobbered 904 newer pages and the restored hive failed to parse. Such logs are now skipped outright, per the registry file format specification, in either argument order
@@ -24,10 +28,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - A DIRT log is no longer applied to a clean hive (primary sequence number == secondary sequence number): such a log holds pages already present in the hive, and applying it clobbered them. These logs are skipped with a warning, recover 0 pages, and leave the restored hive a byte-identical copy of the input. The check runs per log, so a mixed DIRT + HvLE pair still applies the HvLE side
   - A 512-byte page read that returns fewer bytes (a truncated log) now raises `RegistryRecoveryException` instead of writing a zero-padded partial page into the hive
 
-## [6.5.2] - 2026-10-17
-
-### Fixed
-
 - **`apply_transaction_logs` now applies transaction logs in sequence order and validates every entry** (gh #352)
   - The log with the earlier sequence chain is applied first, and a second log is only applied if its first entry continues the first log's last sequence number (N+1). Previously the caller's argument order decided, so the older log's stale pages could clobber newer ones (the UsrClass.dat test fixture lost 119 subkeys, the SYSTEM fixture 16)
   - Sequence continuity is enforced across the applied chain: recovery stops after entry N if N+1 does not follow, per the registry file format specification
@@ -35,10 +35,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The restored hive now grows to the bin size an entry declares (bounded by 4096-byte alignment, the 32-bit addressable range, and the current hive size plus the log's own footprint) instead of failing with "points outside of the hive"
   - The restored hive header now records the last applied entry's sequence number as primary (and the preceding number as secondary), matching the spec's base-block state after the last applied entry
   - Test expectations for the SYSTEM and UsrClass.dat transaction-log fixtures were regenerated for the spec-correct order (previously locked counts were generated from the buggy order): SYSTEM 2507 → 2519, UsrClass 225 → 73. The NTUSER.DAT single-log case is unchanged
-## [6.5.1] - 2026-10-15
-
-### Fixed
-
 - **Performance: resident (inline) values no longer trigger a read of the entire tail of the hive** (gh #350)
   - `NKRecord.read_value` passed the flagged `data_size` (≥ 0x80000000) straight to `stream.read()`, and since the hive stream is a `BytesIO` of the whole file, every resident value copied the tail of the hive into memory and discarded it (~46% of the values in NTUSER.DAT, 28% in Amcache.hve, 29% in SOFTWARE)
   - The read is now skipped for the types whose resident branches in `iter_values` rebuild the value from the VK `data_offset` field (`REG_NONE`/`REG_SZ`/`REG_EXPAND_SZ`/`REG_BINARY`/`REG_DWORD`/`REG_MULTI_SZ`/`REG_QWORD`); every other type keeps the original read, so output is byte-identical to earlier versions and to the `regipy-rs` backend

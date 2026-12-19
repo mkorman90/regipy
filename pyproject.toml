@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "regipy"
-version = "6.5.3"
+version = "6.6.0"
 description = "Python Registry Parser"
 readme = "docs/README.rst"
 license = {text = "MIT"}
@@ -46,7 +46,7 @@ full = [
     "libfwps-python>=20240310",
 ]
 rust = [
-    "regipy-rs>=0.1.0a1",
+    "regipy-rs>=0.1.0",
 ]
 dev = [
     "pytest>=8.0",

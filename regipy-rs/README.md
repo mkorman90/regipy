@@ -4,9 +4,8 @@ Rust-accelerated core parser for [regipy](https://github.com/mkorman90/regipy),
 the OS-independent Python library for parsing offline Windows registry hives
 (REGF format).
 
-> **Status: alpha.** The Rust backend is validated 1:1 against the pure-Python
-> parser over regipy's full test-hive corpus (every key, every value), but the
-> API and packaging may still change.
+> The Rust backend is validated 1:1 against the pure-Python parser over
+> regipy's full test-hive corpus (every key, every value).
 
 ## What it is
 
