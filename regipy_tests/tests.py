@@ -1,5 +1,6 @@
 import io
 import json
+import logging
 import os
 import struct
 import types
@@ -793,3 +794,64 @@ def test_shimcache_nt5_64bit_file_size():
     assert list(get_shimcache_entries(cachebin, as_json=True)) == [
         {"last_mod_date": "2009-05-16T06:01:28+00:00", "path": path, "file_size": 123456}
     ]
+
+
+def _build_self_loop_hive():
+    """Minimal 8 KiB hive whose root NK lists itself as its only subkey (gh #361)."""
+    hive_size = 8192
+    hbin_off = 4096
+
+    def le32(value):
+        return struct.pack("<I", value)
+
+    def le16(value):
+        return struct.pack("<H", value)
+
+    # LF list offset is relative to the hbin start; it follows the NK cell.
+    def nk_body(subkeys_list_offset):
+        return (
+            b"nk"
+            + le16(0x2C)
+            + b"\x00" * 8
+            + le32(0)  # access_bits
+            + le32(0xFFFFFFFF)  # parent_key_offset
+            + le32(1)  # subkey_count
+            + le32(0)  # volatile_subkey_count
+            + le32(subkeys_list_offset)
+            + le32(0xFFFFFFFF)  # volatile_subkeys_list_offset
+            + le32(0)  # values_count
+            + le32(0xFFFFFFFF)  # values_list_offset
+            + le32(0xFFFFFFFF)  # security_key_offset
+            + le32(0xFFFFFFFF)  # class_name_offset
+            + le32(0) * 5  # largest_* / unknown
+            + le16(4)
+            + le16(0)
+            + b"ROOT"
+        )
+
+    lf_offset = 32 + 4 + len(nk_body(0))  # hbin header + NK cell size + NK body
+    nk_cell = struct.pack("<i", -(4 + len(nk_body(lf_offset)))) + nk_body(lf_offset)
+    # One LF element pointing back at the root NK cell (offset 32 from hbin start).
+    lf_cell = struct.pack("<i", -12) + b"lf" + le16(1) + le32(32) + le32(0x50544F52)
+
+    header = b"regf" + b"\x00" * 28 + le32(hbin_off)
+    header = header.ljust(0x24, b"\x00") + le32(0x20) + le32(hive_size - hbin_off)
+    header = header.ljust(hbin_off, b"\x00")
+    hbin = b"hbin" + le32(0) + le32(hive_size - hbin_off) + b"\x00" * 20
+    return header + (hbin + nk_cell + lf_cell).ljust(hive_size - hbin_off, b"\x00")
+
+
+def test_recurse_subkeys_self_loop_does_not_recurse_forever(caplog):
+    hive_path = mktemp()
+    with open(hive_path, "wb") as f:
+        f.write(_build_self_loop_hive())
+
+    registry_hive = RegistryHive(hive_path)
+    with caplog.at_level(logging.WARNING, logger="regipy.registry"):
+        entries = list(registry_hive.recurse_subkeys())
+
+    # The cyclic subkey is yielded once, then the root itself; no RecursionError.
+    assert len(entries) == 2
+    assert entries[1].path == "\\"
+    assert entries[0].subkey_name == entries[1].subkey_name == "ROOT"
+    assert any("cycle detected" in record.getMessage() for record in caplog.records)
