@@ -295,6 +295,36 @@ def test_system_apply_transaction_logs_2(transaction_usrclass, usrclass_tr_log_1
     assert len([x for x in found_differences if x[0] == "new_value"]) == 40
 
 
+def test_multi_sz_keeps_unterminated_last_string(transaction_usrclass):
+    # Windows stores REG_MULTI_SZ data as the writer passed it, terminators included or not.
+    registry_hive = RegistryHive(transaction_usrclass)
+    language_lists = [
+        value["value"]
+        for subkey in registry_hive.recurse_subkeys(as_json=True)
+        for value in subkey.values
+        if value["name"] == "LanguageList" and value["value_type"] == "REG_MULTI_SZ"
+    ]
+    assert len(language_lists) == 52
+    assert all(language_lists)
+    assert ["_en-US_standard_100_US_LTR_light_Desktop"] in language_lists
+
+
+def test_multi_sz_leaves_devprop_data_alone(system_devprop):
+    # DEVPROP type 7 is a UINT32 that shares the REG_MULTI_SZ number: its bytes are not text.
+    key = RegistryHive(system_devprop).get_key(
+        "\\ControlSet001\\Enum\\ACPI\\PNP0000\\4&3a61fada&0\\Properties\\{a8b865dd-2e3d-4094-ad97-e593a70c75d6}\\000E"
+    )
+    assert [value.value for value in key.iter_values(as_json=True)] == [[]]
+
+
+def test_multi_sz_leaves_odd_length_data_alone(ntuser_wsl):
+    # Windows stores "100" in UTF-16 followed by ASCII JSON here (267 bytes): it is not a string list.
+    key = RegistryHive(ntuser_wsl).get_key(
+        "\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\ActivityDataModel\\ReaderRevisionInfo"
+    )
+    assert key.get_value("DCFE90F6-38CA-353B-5966-962D77AA8696") == []
+
+
 def test_parse_indirect_block_output_bounded_by_hive_size():
     """
     The value size (vk.data_size) and the segment offsets of an indirect ("db")
