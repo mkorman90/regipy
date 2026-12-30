@@ -1091,17 +1091,22 @@ fn decode_value(
             }
         }
         Some("REG_MULTI_SZ") => {
-            if inline {
-                VData::List(greedy_utf16_cstrings(inline_data))
+            let mut bytes = if inline {
+                inline_data.to_vec()
             } else {
                 let raw = raw_data(data, vk);
                 if vk.data_size > BIG_DATA_THRESHOLD && raw.starts_with(b"db") {
-                    let big = read_big_data(data, &raw, vk.data_size)?;
-                    VData::List(greedy_utf16_cstrings(&big))
+                    read_big_data(data, &raw, vk.data_size)?
                 } else {
-                    VData::List(greedy_utf16_cstrings(&raw))
+                    raw.into_owned()
                 }
+            };
+            // The last string may lack its NUL; add one so it is not dropped.
+            // Only for a real REG_MULTI_SZ (DEVPROP data is binary) and whole code units.
+            if dt == 7 && bytes.len() % 2 == 0 {
+                bytes.extend_from_slice(&[0, 0]);
             }
+            VData::List(greedy_utf16_cstrings(&bytes))
         }
         Some("REG_RESOURCE_LIST") | Some("REG_RESOURCE_REQUIREMENTS_LIST") => {
             let raw = raw_data(data, vk);
@@ -1741,6 +1746,35 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(matches!(v.data, VData::Str(_)));
+    }
+
+    #[test]
+    fn reg_multi_sz_keeps_unterminated_last_string_but_not_in_devprop() {
+        let decode = |data_type: u32, data: &[u8]| {
+            let mut inline = [0u8; 4];
+            inline[..data.len()].copy_from_slice(data);
+            let vk = VkHeader {
+                name_size: 0,
+                data_size: 0x8000_0000 | data.len() as u32,
+                data_offset: u32::from_le_bytes(inline),
+                data_type,
+                flags: VALUE_COMP_NAME,
+                name: "m".to_string(),
+            };
+            match decode_value(&[], &vk, false, true, MAX_LEN)
+                .unwrap()
+                .unwrap()
+                .data
+            {
+                VData::List(strings) => strings,
+                other => panic!("expected List, got {other:?}"),
+            }
+        };
+        assert_eq!(decode(7, b"A\0B\0"), vec!["AB"]);
+        // Odd-length data is not UTF-16 text: no terminator is added.
+        assert_eq!(decode(7, b"A\0\0"), Vec::<String>::new());
+        // DEVPROP type 7 is a UINT32, not text.
+        assert_eq!(decode(0xFFFF_0007, b"A\0B\0"), Vec::<String>::new());
     }
 
     #[test]

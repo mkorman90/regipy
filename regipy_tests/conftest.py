@@ -159,6 +159,13 @@ def corrupted_system_hive(test_data_dir):
 
 
 @pytest.fixture(scope="module")
+def ntuser_wsl(test_data_dir):
+    temp_path = extract_lzma(os.path.join(test_data_dir, "NTUSER-WSL.DAT.xz"))
+    yield temp_path
+    os.remove(temp_path)
+
+
+@pytest.fixture(scope="module")
 def system_devprop(test_data_dir):
     temp_path = extract_lzma(os.path.join(test_data_dir, "SYSTEM_2.xz"))
     yield temp_path

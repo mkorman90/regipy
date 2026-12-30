@@ -704,6 +704,10 @@ class NKRecord:
                         multi_sz_data = self._parse_indirect_block(substream, value)
                     else:
                         multi_sz_data = value.value
+                    # The last string may lack its NUL; add one so GreedyRange does not drop it.
+                    # Only for a real REG_MULTI_SZ (DEVPROP data is binary) and whole code units.
+                    if int(vk.data_type) == 7 and len(multi_sz_data) % 2 == 0:
+                        multi_sz_data += b"\x00\x00"
                     parsed_value = GreedyRange(CString("utf-16-le")).parse(multi_sz_data)  # type: ignore[union-attr]
                     # Because the ListContainer object returned by Construct cannot be turned into a list,
                     # we do this trick
